@@ -1,0 +1,22 @@
+version: '3.8'
+
+services:
+  issue-detector:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data  # Persist Qdrant data
+      - ./models:/app/models  # Mount ONNX models
+    environment:
+      - GITHUB_TOKEN=${GITHUB_TOKEN}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET}
+      - ISSUE_DETECTOR_GITHUB_REPO=${GITHUB_REPO:-"owner/repo"}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
