@@ -1,10 +1,13 @@
 # Multi-stage build for Rust application
-FROM rust:1.75-slim as builder
+FROM rust:1.90-slim AS builder
 
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
     pkg-config \
     libssl-dev \
+    build-essential \
+    gcc \
+    g++ \
     && rm -rf /var/lib/apt/lists/*
 
 # Create app directory

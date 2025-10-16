@@ -1515,6 +1515,7 @@ dependencies = [
  "async-openai",
  "axum",
  "base64 0.22.1",
+ "base64ct",
  "chrono",
  "config",
  "dotenvy",
