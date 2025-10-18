@@ -6,7 +6,8 @@ use tracing::{info, error};
 use issue_duplicate_detector::{
     api::create_router,
     config::Config,
-    processing::{Embedder, Worker},
+    github::GitHubClient,
+    processing::{Embedder, IssueIngestionService, Worker},
     storage::VectorStore,
 };
 
@@ -36,6 +37,49 @@ async fn main() -> Result<()> {
         "models/tokenizer.json",
     )?);
     info!("Embedder initialized");
+
+    // Initialize GitHub client
+    let github_client = GitHubClient::new(
+        config.github.token.clone(),
+        config.github.repo.clone(),
+    )?;
+    info!("GitHub client initialized");
+
+    // Check issue counts and perform ingestion if needed
+    let ingestion_service = IssueIngestionService::new(
+        config.clone(),
+        github_client.clone(),
+        embedder.clone(),
+        vector_store.clone(),
+    );
+
+    let stored_count = vector_store.count().await?;
+    let github_count = github_client.get_issue_count(config.filtering.include_closed).await?;
+    
+    info!("Issue count comparison: stored={}, github={}", stored_count, github_count);
+
+    if stored_count == 0 {
+        info!("Vector database is empty, starting initial issue ingestion");
+        match ingestion_service.ingest_all_issues().await {
+            Ok(count) => info!("Initial ingestion completed: {} issues processed", count),
+            Err(e) => {
+                error!("Initial ingestion failed: {}", e);
+                return Err(e);
+            }
+        }
+    } else if stored_count < github_count {
+        let missing_count = github_count - stored_count;
+        info!("Found {} missing issues, starting incremental ingestion", missing_count);
+        match ingestion_service.ingest_missing_issues().await {
+            Ok(count) => info!("Incremental ingestion completed: {} issues processed", count),
+            Err(e) => {
+                error!("Incremental ingestion failed: {}", e);
+                return Err(e);
+            }
+        }
+    } else {
+        info!("Vector database is up to date with {} issues", stored_count);
+    }
 
     // Create channel for background worker
     let (issue_sender, issue_receiver) = mpsc::unbounded_channel();

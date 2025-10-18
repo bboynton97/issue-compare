@@ -70,4 +70,19 @@ impl VectorStore {
         
         Ok(results)
     }
+
+    pub async fn is_empty(&self) -> Result<bool> {
+        let storage = self.storage.read().await;
+        Ok(storage.is_empty())
+    }
+
+    pub async fn count(&self) -> Result<usize> {
+        let storage = self.storage.read().await;
+        Ok(storage.len())
+    }
+
+    pub async fn get_highest_issue_number(&self) -> Result<Option<u32>> {
+        let storage = self.storage.read().await;
+        Ok(storage.keys().max().copied())
+    }
 }

@@ -1,8 +1,10 @@
 use anyhow::Result;
 use octocrab::Octocrab;
+use chrono::Utc;
 
-use crate::models::LLMVerification;
+use crate::models::{LLMVerification, IssueData};
 
+#[derive(Clone)]
 pub struct GitHubClient {
     client: Octocrab,
     repo: String,
@@ -54,6 +56,123 @@ This appears to be a duplicate of #{} ({})
             verification.reasoning,
             verification.recommendation
         )
+    }
+
+    pub async fn get_issue_count(&self, include_closed: bool) -> Result<usize> {
+        let (owner, repo_name) = self.parse_repo()?;
+        
+        let issues_handler = self.client.issues(owner, repo_name);
+        let request = issues_handler
+            .list()
+            .state(if include_closed { octocrab::params::State::All } else { octocrab::params::State::Open })
+            .per_page(1u8); // We only need the total count, not the actual issues
+
+        let response = request.send().await?;
+        Ok(response.total_count.unwrap_or(0) as usize)
+    }
+
+    pub async fn fetch_all_issues(&self, include_closed: bool) -> Result<Vec<IssueData>> {
+        let (owner, repo_name) = self.parse_repo()?;
+        let mut all_issues = Vec::new();
+        let mut page = 1u32;
+        let per_page = 100u8;
+
+        tracing::info!("Fetching all issues from {}/{}", owner, repo_name);
+
+        loop {
+            let issues_handler = self.client.issues(owner.clone(), repo_name.clone());
+            let request = issues_handler
+                .list()
+                .state(if include_closed { octocrab::params::State::All } else { octocrab::params::State::Open })
+                .per_page(per_page)
+                .page(page);
+
+            let response = request.send().await?;
+            let issues = response.items;
+
+            if issues.is_empty() {
+                break;
+            }
+
+            for issue in issues {
+                let labels: Vec<String> = issue.labels.into_iter().map(|label| label.name).collect();
+                let created_at = issue.created_at.with_timezone(&Utc);
+
+                let issue_data = IssueData {
+                    issue_number: issue.number as u32,
+                    title: issue.title,
+                    body: issue.body.unwrap_or_default(),
+                    labels,
+                    state: format!("{:?}", issue.state),
+                    author: issue.user.login,
+                    created_at,
+                    repo: self.repo.clone(),
+                    url: issue.html_url.to_string(),
+                };
+
+                all_issues.push(issue_data);
+            }
+
+            page += 1;
+        }
+
+        tracing::info!("Fetched {} issues from repository", all_issues.len());
+        Ok(all_issues)
+    }
+
+    pub async fn fetch_issues_since(&self, since_issue_number: u32, include_closed: bool) -> Result<Vec<IssueData>> {
+        let (owner, repo_name) = self.parse_repo()?;
+        let mut all_issues = Vec::new();
+        let mut page = 1u32;
+        let per_page = 100u8;
+
+        tracing::info!("Fetching issues since #{} from {}/{}", since_issue_number, owner, repo_name);
+
+        loop {
+            let issues_handler = self.client.issues(owner.clone(), repo_name.clone());
+            let request = issues_handler
+                .list()
+                .state(if include_closed { octocrab::params::State::All } else { octocrab::params::State::Open })
+                .per_page(per_page)
+                .page(page);
+
+            let response = request.send().await?;
+            let issues = response.items;
+
+            if issues.is_empty() {
+                break;
+            }
+
+            for issue in issues {
+                // Stop if we've reached issues older than our target
+                if issue.number <= since_issue_number as u64 {
+                    tracing::info!("Reached issue #{} (target: #{}), stopping fetch", issue.number, since_issue_number);
+                    return Ok(all_issues);
+                }
+
+                let labels: Vec<String> = issue.labels.into_iter().map(|label| label.name).collect();
+                let created_at = issue.created_at.with_timezone(&Utc);
+
+                let issue_data = IssueData {
+                    issue_number: issue.number as u32,
+                    title: issue.title,
+                    body: issue.body.unwrap_or_default(),
+                    labels,
+                    state: format!("{:?}", issue.state),
+                    author: issue.user.login,
+                    created_at,
+                    repo: self.repo.clone(),
+                    url: issue.html_url.to_string(),
+                };
+
+                all_issues.push(issue_data);
+            }
+
+            page += 1;
+        }
+
+        tracing::info!("Fetched {} new issues since #{}", all_issues.len(), since_issue_number);
+        Ok(all_issues)
     }
 
     fn parse_repo(&self) -> Result<(String, String)> {
